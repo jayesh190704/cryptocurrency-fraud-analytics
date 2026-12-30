@@ -164,9 +164,11 @@ cryptocurrency-fraud-investigation/
 
 ## 7. Installation
 
-Requirements: **Python 3.12**, Git, and a reachable **MySQL 8.4** server for a
-local installation. Docker users can run the app and MySQL together as described
-in [Cloud deployment](#15-cloud-deployment).
+Requirements: **Python 3.12** (official target), Git, and a reachable **MySQL 8.4**
+server for a local installation. The existing local virtual environment currently
+uses Python 3.11.15 and is working; new installations should preferably use Python
+3.12. Docker users can run the app and MySQL together as described in
+[Cloud deployment](#15-cloud-deployment).
 
 ```bash
 git clone <your-repository-url>
@@ -393,6 +395,9 @@ flask --app run db-check
 
 # Development
 python run.py            # http://127.0.0.1:5000
+
+# Windows: run with the repository virtual environment even if it is not activated
+.venv\Scripts\python.exe run.py
 
 # Single-worker deployment (Linux); graph/trace state is process-local.
 gunicorn "run:app" --bind 0.0.0.0:8000 --workers 1 --threads 4 --timeout 120
@@ -631,7 +636,7 @@ check does not verify database readiness.
 7. MySQL is not exposed by the Compose service; keep managed-database network access private.
 8. Take encrypted daily backups and test restore recovery before production use.
 
-## 16. Limitations 
+## 16. Limitations
 
 * **Anonymised datasets.** The base Elliptic release publishes no addresses and no
   monetary values; edges are stored as dataset links with **no value**, and no satoshi
