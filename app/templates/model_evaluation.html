@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+
+{% block title %}Model Evaluation{% endblock %}
+{% block page_title %}Model Evaluation{% endblock %}
+
+{% block content %}
+<div class="notice notice-info" style="margin-bottom:18px">
+  <svg><use href="#i-shield"></use></svg>
+  <span>
+    Schema v3 trains on five as-of graph features only; unapproved raw fields and time-step
+    metadata are excluded. Temporal evaluation uses later time steps, while stratified evaluation
+    is random and does not establish real-time validity.
+  </span>
+</div>
+<div class="notice notice-warn" style="margin-bottom:18px">
+  <svg><use href="#i-warning"></use></svg>
+  <span>Feature provenance limits what the metrics establish. Do not treat any model as leakage-free
+    or as proof of criminal conduct.</span>
+</div>
+
+<div class="detect-layout">
+
+  <!-- ------------------------------------------------------------ train -->
+  <aside class="panel detect-aside">
+    <header class="panel-head">
+      <h2>Train a model</h2>
+      <span class="panel-hint">scikit-learn</span>
+    </header>
+    <div class="panel-body">
+      {% if not datasets %}
+        <div class="notice notice-warn">
+          <svg><use href="#i-warning"></use></svg>
+          <span>
+            No usable dataset is imported. Import a dataset (or generate the synthetic
+            fixture) before training.
+          </span>
+        </div>
+      {% else %}
+        <form id="train-form" class="form" autocomplete="off" novalidate>
+          <label class="field">
+            <span class="field-label">Algorithm</span>
+            <select id="m-algorithm">
+              {% for algorithm in evaluation.algorithms %}
+                <option value="{{ algorithm.key }}">{{ algorithm.label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Dataset</span>
+            <select id="m-dataset">
+              <option value="latest">Latest usable dataset</option>
+              {% for dataset in datasets %}
+                <option value="{{ dataset.id }}">
+                  {{ dataset.name }} · {{ dataset.source }}{% if dataset.is_synthetic %} (synthetic){% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Test split</span>
+              <input type="number" id="m-testsize" min="0.05" max="0.6" step="0.05" value="0.3">
+            </label>
+            <label class="field">
+              <span class="field-label">Split strategy</span>
+              <select id="m-split">
+                <option value="temporal" selected>Temporal — later time steps</option>
+                <option value="stratified">Stratified — random</option>
+              </select>
+            </label>
+          </div>
+          <p class="help-text" id="m-split-hint">
+            Temporal uses earlier steps for training, then later validation and test steps.
+            Stratified evaluation is random and is not a real-time validity estimate.
+          </p>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Activate</span>
+              <select id="m-activate">
+                <option value="false" selected>No — register only</option>
+                <option value="true">Yes — use for predictions</option>
+              </select>
+            </label>
+          </div>
+
+          <button type="button" class="adv-toggle" id="m-adv" aria-expanded="false">
+            <span>Hyperparameters (optional JSON)</span>
+            <span class="caret">&#9656;</span>
+          </button>
+          <div class="adv-body" id="m-adv-body" hidden>
+            <label class="field">
+              <span class="field-label">Overrides</span>
+              <textarea id="m-hyper" rows="3" spellcheck="false"
+                        placeholder='{"n_estimators": 400}'></textarea>
+            </label>
+            <p class="help-text">Merged over the algorithm defaults. Must be a JSON object.</p>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="m-train">Train model</button>
+          <p class="help-text" id="m-train-hint">
+            Unknown labels and unknown-time rows are excluded from temporal evaluation.
+          </p>
+        </form>
+      {% endif %}
+    </div>
+
+    <header class="panel-head"><h2>Notes</h2></header>
+    <div class="panel-body">
+      <ul class="note-list">
+        <li>'Unknown' records are excluded from supervised training and evaluation.</li>
+        <li>Class imbalance is handled on the training split only.</li>
+        <li>ROC-AUC and PR curves require both classes in the test split.</li>
+        <li>Raw dataset features and time step are excluded from schema v3 model inputs.</li>
+        <li>PageRank is excluded because the current implementation can omit it on larger graphs.</li>
+      </ul>
+    </div>
+  </aside>
+
+  <!-- ------------------------------------------------------------ results -->
+  <section class="detect-main">
+    <div class="panel">
+      <header class="panel-head">
+        <h2>Model comparison</h2>
+        <button type="button" class="link-btn" id="m-refresh">Refresh</button>
+      </header>
+      <div class="panel-body">
+        <div class="chart-box">
+          <h3>F1 score by model</h3>
+          <p class="chart-note">Higher is better. Only models with supervised metrics are plotted.</p>
+          <div id="m-compare-chart"></div>
+        </div>
+        <div class="table-scroll" style="margin-top:16px">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Algorithm</th>
+                <th class="num">Rows</th>
+                <th class="num">Features</th>
+                <th>Schema / split</th>
+                <th class="num">Accuracy</th>
+                <th class="num">Precision</th>
+                <th class="num">Recall</th>
+                <th class="num">F1</th>
+                <th class="num">ROC-AUC</th>
+                <th class="num">Train (s)</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="m-rows"></tbody>
+          </table>
+          <div class="empty-state" id="m-empty">
+            <p>No models trained yet.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <header class="panel-head">
+        <h2 id="m-detail-title">Model detail</h2>
+        <span class="panel-hint" id="m-detail-hint">Select a model</span>
+      </header>
+      <div class="panel-body" id="m-detail">
+        <div class="empty-state"><p>Choose a model row to see its confusion matrix and curves.</p></div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+window.CHAINTRACE_MODELS = {{ {
+  'evaluation': evaluation,
+  'datasets': datasets,
+  'disclaimer': evaluation.disclaimer
+}|tojson }};
+</script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/vendor/plotly.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/model_evaluation.js') }}"></script>
+{% endblock %}

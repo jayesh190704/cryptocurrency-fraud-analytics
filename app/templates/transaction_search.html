@@ -1,0 +1,519 @@
+{% extends "base.html" %}
+
+{% block title %}Transaction Search{% endblock %}
+{% block page_title %}Transaction Search{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <header class="panel-head">
+    <h2>Search a Bitcoin transaction or address</h2>
+    <span class="panel-hint">
+      {% if api_enabled %}Dataset records first, then live mempool.space{% else %}Dataset records only (live API disabled){% endif %}
+    </span>
+  </header>
+  <div class="panel-body">
+    <form class="search-form" id="search-form" autocomplete="off" novalidate>
+      <div class="search-bar">
+        <svg class="search-icon"><use href="#i-search"></use></svg>
+        <input type="text" id="search-input" name="q" spellcheck="false"
+               placeholder="Transaction id (TXID), Bitcoin address, or dataset id"
+               aria-label="Transaction id, address or dataset id">
+        <button type="submit" class="btn btn-primary" id="search-submit">Search</button>
+        <button type="button" class="tiny-btn" id="search-clear">Clear</button>
+      </div>
+      <p class="search-help muted">
+        Accepts a 64-character transaction hash, a Base58/Bech32 address, or an
+        anonymised dataset id (e.g. <code>12345</code>, <code>SYN-000042</code>).
+        Blockchain lookups return on-chain facts only — never a fraud verdict.
+      </p>
+    </form>
+
+    <form class="inline-form transaction-list-controls" id="transaction-browse-form" autocomplete="off">
+      <label class="field">
+        <span class="field-label">Text filter</span>
+        <input type="search" id="browse-q" placeholder="Transaction id">
+      </label>
+      <label class="field">
+        <span class="field-label">Ground-truth label</span>
+        <select id="browse-label">
+          <option value="">All labels</option>
+          <option value="illicit">Illicit</option>
+          <option value="licit">Licit</option>
+          <option value="unknown">Unknown</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">Risk</span>
+        <select id="browse-risk">
+          <option value="">All risk levels</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="unknown">Unknown</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">Sort</span>
+        <select id="browse-sort">
+          <option value="created_at">Newest created</option>
+          <option value="txid">Transaction id</option>
+          <option value="time_step">Time step</option>
+          <option value="risk_score">Risk score</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">Direction</span>
+        <select id="browse-direction">
+          <option value="desc">Descending</option>
+          <option value="asc">Ascending</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">Rows per page</span>
+        <select id="browse-page-size">
+          <option value="25">25</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+        </select>
+      </label>
+      <div class="table-actions">
+        <button type="submit" class="btn btn-primary">Apply</button>
+        <button type="button" class="tiny-btn" id="browse-reset">Reset</button>
+      </div>
+    </form>
+
+    <div class="chip-row" id="history-row" {% if not history %}hidden{% endif %}>
+      <span class="chip-label">Recent</span>
+      <div class="chips" id="history-chips">
+        {% for item in history %}
+          <button type="button" class="chip" data-query="{{ item.value }}">
+            <span class="chip-type">{{ item.type }}</span>{{ item.value }}
+          </button>
+        {% endfor %}
+      </div>
+      <button type="button" class="link-btn" id="history-clear">Clear history</button>
+    </div>
+  </div>
+</section>
+
+<div id="result-region" aria-live="polite">
+  <section class="panel" id="browse-panel">
+    <header class="panel-head">
+      <h2>Stored transactions</h2>
+      <span class="panel-hint" id="browse-hint">Loading records…</span>
+    </header>
+    <div class="panel-body table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Transaction ID</th>
+            <th>Label</th>
+            <th>Risk</th>
+            <th class="num">Time step</th>
+            <th class="num">Risk score</th>
+            <th>Source</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="browse-rows"></tbody>
+      </table>
+      <div class="empty-state" id="browse-empty" hidden>
+        <p>No stored transactions match these filters.</p>
+      </div>
+      <nav class="pagination-controls" id="browse-pagination" aria-label="Transaction pagination" hidden>
+        <button type="button" class="tiny-btn" id="browse-prev">Previous</button>
+        <span class="pagination-label" id="browse-page-label"></span>
+        <button type="button" class="tiny-btn" id="browse-next">Next</button>
+      </nav>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-body empty-state" id="idle-state">
+      <p>Enter a transaction id or address above to begin an analysis.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+(function () {
+  "use strict";
+
+  var form = document.getElementById("search-form");
+  var input = document.getElementById("search-input");
+  var submit = document.getElementById("search-submit");
+  var clear = document.getElementById("search-clear");
+  var region = document.getElementById("result-region");
+  var historyRow = document.getElementById("history-row");
+  var historyChips = document.getElementById("history-chips");
+  var historyClear = document.getElementById("history-clear");
+  var browseForm = document.getElementById("transaction-browse-form");
+  var browseQ = document.getElementById("browse-q");
+  var browseLabel = document.getElementById("browse-label");
+  var browseRisk = document.getElementById("browse-risk");
+  var browseSort = document.getElementById("browse-sort");
+  var browseDirection = document.getElementById("browse-direction");
+  var browsePageSize = document.getElementById("browse-page-size");
+  var browseReset = document.getElementById("browse-reset");
+  var browseRows = document.getElementById("browse-rows");
+  var browseEmpty = document.getElementById("browse-empty");
+  var browseHint = document.getElementById("browse-hint");
+  var browsePagination = document.getElementById("browse-pagination");
+  var browsePrev = document.getElementById("browse-prev");
+  var browseNext = document.getElementById("browse-next");
+  var browsePageLabel = document.getElementById("browse-page-label");
+  var browseState = { page: 1, pageSize: 25, totalPages: 1 };
+
+  function esc(value) {
+    return String(value === null || value === undefined ? "" : value).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function btc(sats) {
+    if (sats === null || sats === undefined) return "—";
+    return (sats / 1e8).toFixed(8) + " BTC";
+  }
+
+  function sats(value) {
+    if (value === null || value === undefined) return "—";
+    return Number(value).toLocaleString() + " sat";
+  }
+
+  function value(value) {
+    return value === null || value === undefined || value === "" ? "—" : esc(value);
+  }
+
+  function sourceBadge(view) {
+    if (view.data_source === "live") return '<span class="badge badge-live">Live · mempool.space</span>';
+    if (view.data_source === "dataset") return '<span class="badge badge-dataset">Dataset</span>';
+    return '<span class="badge badge-unknown">Source unknown</span>';
+  }
+
+  function labelBadge(view) {
+    if (!view.label) return '<span class="badge badge-unknown">No label</span>';
+    return '<span class="badge badge-label-' + esc(view.label) + '">' + esc(view.label) + "</span>";
+  }
+
+  function riskBadge(view) {
+    var category = view.risk_category || (view.prediction && view.prediction.risk_category);
+    if (!category) return '<span class="badge badge-unknown">Not assessed</span>';
+    return '<span class="badge badge-risk-' + esc(category) + '">' + esc(category) + " risk</span>";
+  }
+
+  function kv(label, content) {
+    return '<div class="kv"><span class="kv-key">' + label + '</span><span class="kv-val">' + content + "</span></div>";
+  }
+
+  function notes(list) {
+    if (!list || !list.length) return "";
+    return '<ul class="note-list">' + list.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul>";
+  }
+
+  function renderBusy() {
+    region.innerHTML =
+      '<section class="panel"><div class="panel-body loading-state">' +
+      '<span class="spinner" aria-hidden="true"></span><p>Searching…</p></div></section>';
+  }
+
+  function renderError(message) {
+    region.innerHTML =
+      '<section class="panel"><div class="panel-body">' +
+      '<p class="flash flash-error" style="margin:0"><strong>Search failed.</strong> ' + esc(message) + "</p>" +
+      "</div></section>";
+  }
+
+  function renderEmpty(query) {
+    region.innerHTML =
+      '<section class="panel"><header class="panel-head"><h2>No match</h2>' +
+      '<span class="panel-hint">' + esc(query) + "</span></header>" +
+      '<div class="panel-body empty-state"><p>No dataset record or on-chain transaction matched that query.</p>' +
+      '<p class="muted">Check the id, or import a dataset that contains it.</p></div></section>';
+  }
+
+  function renderTransaction(view) {
+    var inputs = view.inputs || [];
+    var outputs = view.outputs || [];
+    var rows = inputs.slice(0, 100).map(function (entry) {
+      return "<tr><td>" + value(entry.index) + "</td><td class=\"mono\">" + value(entry.address) +
+        '</td><td class="num">' + sats(entry.value_sats) + '</td><td class="mono">' + value(entry.prev_txid) + "</td></tr>";
+    }).join("");
+    var outs = outputs.slice(0, 100).map(function (entry) {
+      return "<tr><td>" + value(entry.index) + "</td><td class=\"mono\">" + value(entry.address) +
+        '</td><td class="num">' + sats(entry.value_sats) + "</td><td>" + value(entry.script_type) + "</td></tr>";
+    }).join("");
+
+    var structure = "";
+    if (view.structure_available) {
+      structure =
+        '<div class="table-grid">' +
+        '<section class="panel"><header class="panel-head"><h2>Inputs</h2>' +
+        '<span class="panel-hint">' + value(view.input_count) + (inputs.length > 100 ? " · showing 100" : "") + "</span></header>" +
+        '<div class="panel-body table-scroll"><table class="data-table"><thead><tr>' +
+        "<th>#</th><th>Address</th><th>Value</th><th>Previous tx</th></tr></thead><tbody>" +
+        (rows || '<tr><td colspan="4" class="muted">No inputs recorded.</td></tr>') +
+        "</tbody></table></div></section>" +
+        '<section class="panel"><header class="panel-head"><h2>Outputs</h2>' +
+        '<span class="panel-hint">' + value(view.output_count) + (outputs.length > 100 ? " · showing 100" : "") + "</span></header>" +
+        '<div class="panel-body table-scroll"><table class="data-table"><thead><tr>' +
+        "<th>#</th><th>Address</th><th>Value</th><th>Type</th></tr></thead><tbody>" +
+        (outs || '<tr><td colspan="4" class="muted">No outputs recorded.</td></tr>') +
+        "</tbody></table></div></section></div>";
+    } else {
+      structure =
+        '<section class="panel"><div class="panel-body empty-state">' +
+        "<p>No input/output structure is available for this record.</p></div></section>";
+    }
+
+    var dataset = view.dataset
+      ? kv("Dataset", esc(view.dataset.name) + (view.dataset.is_synthetic ? ' <span class="badge badge-synthetic">synthetic</span>' : ""))
+      : kv("Dataset", '<span class="muted">not from an imported dataset</span>');
+
+    region.innerHTML =
+      '<section class="panel">' +
+      '<header class="panel-head"><h2>Transaction</h2><div class="badge-row">' +
+      sourceBadge(view) + labelBadge(view) + riskBadge(view) + "</div></header>" +
+      '<div class="panel-body">' +
+      '<p class="mono strong">' + value(view.txid) + "</p>" +
+      '<div class="kv-grid">' +
+      kv("Block height", value(view.block_height)) +
+      kv("Timestamp", value(view.timestamp ? view.timestamp.replace("T", " ").slice(0, 19) + " UTC" : null)) +
+      kv("Size", view.size_bytes !== null && view.size_bytes !== undefined ? esc(view.size_bytes) + " bytes" : "—") +
+      kv("Fee", value(view.fee_sats !== null && view.fee_sats !== undefined ? view.fee_sats.toLocaleString() + " sat" : null)) +
+      kv("Fee rate", view.fee_rate ? esc(view.fee_rate) + " sat/vB" : "—") +
+      kv("Confirmed", view.confirmed === true ? "Yes" : (view.confirmed === false ? "No (mempool)" : "—")) +
+      kv("Total input", btc(view.total_input_sats)) +
+      kv("Total output", btc(view.total_output_sats)) +
+      kv("Risk score", view.risk_score !== null && view.risk_score !== undefined ? esc(view.risk_score) : "—") +
+      dataset +
+      "</div>" +
+      notes(view.notes) +
+      "</div></section>" + structure;
+  }
+
+  function renderAddress(view) {
+    var recent = (view.recent_transactions || []).map(function (tx) {
+      return '<tr><td class="mono">' + value(tx.txid) + "</td><td>" +
+        value(tx.timestamp ? tx.timestamp.slice(0, 19).replace("T", " ") : null) + "</td>" +
+        '<td class="num">' + btc(tx.total_output_sats) + "</td><td>" +
+        value(tx.input_count) + " in / " + value(tx.output_count) + " out</td></tr>";
+    }).join("");
+
+    var historyBlock = (view.recent_transactions && view.recent_transactions.length)
+      ? '<section class="panel"><header class="panel-head"><h2>Recent transactions</h2>' +
+        '<span class="panel-hint">Live · up to 10</span></header>' +
+        '<div class="panel-body table-scroll"><table class="data-table"><thead><tr>' +
+        "<th>Transaction</th><th>Timestamp</th><th>Output total</th><th>Structure</th></tr></thead><tbody>" +
+        recent + "</tbody></table></div></section>"
+      : "";
+
+    region.innerHTML =
+      '<section class="panel">' +
+      '<header class="panel-head"><h2>Address</h2><div class="badge-row">' +
+      sourceBadge(view) + labelBadge(view) + riskBadge(view) + "</div></header>" +
+      '<div class="panel-body">' +
+      '<p class="mono strong">' + value(view.address) + "</p>" +
+      '<div class="kv-grid">' +
+      kv("Transactions", value(view.tx_count)) +
+      kv("Total received", btc(view.total_received_sats)) +
+      kv("Total sent", btc(view.total_sent_sats)) +
+      kv("Unspent outputs", value(view.funded_txo_count)) +
+      kv("Spent outputs", value(view.spent_txo_count)) +
+      kv("Dataset", view.dataset_id ? "#" + esc(view.dataset_id) : '<span class="muted">not from a dataset</span>') +
+      "</div>" +
+      notes(view.notes) +
+      "</div></section>" + historyBlock;
+  }
+
+  function renderHistory(entries) {
+    if (!entries || !entries.length) {
+      historyRow.hidden = true;
+      historyChips.innerHTML = "";
+      return;
+    }
+    historyRow.hidden = false;
+    historyChips.innerHTML = entries.map(function (item) {
+      return '<button type="button" class="chip" data-query="' + esc(item.value) + '">' +
+        '<span class="chip-type">' + esc(item.type) + "</span>" + esc(item.value) + "</button>";
+    }).join("");
+  }
+
+  async function runSearch(query) {
+    if (!query) return;
+    input.value = query;
+    renderBusy();
+    submit.disabled = true;
+    try {
+      var data = await window.ChainTrace.apiRequest(
+        "/api/transactions/search?q=" + encodeURIComponent(query)
+      );
+      renderHistory((data && data.history) || []);
+      if (!data || !data.result) {
+        renderEmpty(data ? data.query : query);
+        return;
+      }
+      if (data.result_type === "address") renderAddress(data.result);
+      else renderTransaction(data.result);
+    } catch (err) {
+      renderError(err.message || "Unexpected error.");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  function browseParam(name, value) {
+    return value ? "&" + encodeURIComponent(name) + "=" + encodeURIComponent(value) : "";
+  }
+
+  async function loadTransactions() {
+    if (!browseRows) return;
+    var params =
+      "?page=" + browseState.page +
+      "&page_size=" + browseState.pageSize +
+      browseParam("q", browseQ ? browseQ.value.trim() : "") +
+      browseParam("label", browseLabel ? browseLabel.value : "") +
+      browseParam("risk", browseRisk ? browseRisk.value : "") +
+      browseParam("sort", browseSort ? browseSort.value : "created_at") +
+      browseParam("direction", browseDirection ? browseDirection.value : "desc");
+
+    browseHint.textContent = "Loading records…";
+    browseRows.innerHTML =
+      '<tr><td colspan="7"><span class="muted">Loading transactions…</span></td></tr>';
+    if (browseEmpty) browseEmpty.hidden = true;
+
+    try {
+      var response = await fetch("/api/transactions" + params, {
+        headers: { "Accept": "application/json" },
+        credentials: "same-origin"
+      });
+      var envelope = await response.json();
+      if (!response.ok || envelope.success === false) {
+        throw new Error(envelope.error && envelope.error.message
+          ? envelope.error.message
+          : "Could not load transactions.");
+      }
+      var rows = envelope.data || [];
+      var meta = envelope.meta || {};
+      browseState.page = meta.page || browseState.page;
+      browseState.pageSize = meta.page_size || browseState.pageSize;
+      browseState.totalPages = meta.total_pages || 1;
+      browseHint.textContent =
+        (meta.total || 0).toLocaleString() + " total result(s)";
+      if (browsePagination) browsePagination.hidden = browseState.totalPages <= 1;
+      if (browsePageLabel) browsePageLabel.textContent =
+        "Page " + browseState.page + " of " + browseState.totalPages;
+      if (browsePrev) browsePrev.disabled = !meta.has_previous;
+      if (browseNext) browseNext.disabled = !meta.has_next;
+      if (!rows.length) {
+        browseRows.innerHTML = "";
+        if (browseEmpty) browseEmpty.hidden = false;
+      } else {
+        if (browseEmpty) browseEmpty.hidden = true;
+        browseRows.innerHTML = rows.map(function (row) {
+          var label = row.label || "unknown";
+          var risk = row.risk_category || "unknown";
+          return "<tr>" +
+            '<td class="mono" title="' + esc(row.txid) + '">' +
+              '<button type="button" class="link-btn mono browse-open" data-txid="' +
+              esc(row.txid) + '">' + esc(row.txid) + "</button></td>" +
+            '<td><span class="pill pill-' + esc(label) + '">' + esc(label) + "</span></td>" +
+            '<td><span class="pill pill-' + esc(risk) + '">' + esc(risk) + "</span></td>" +
+            '<td class="num">' + (row.time_step === null || row.time_step === undefined ? "—" : esc(row.time_step)) + "</td>" +
+            '<td class="num">' + (row.risk_score === null || row.risk_score === undefined ? "—" : Number(row.risk_score).toFixed(1)) + "</td>" +
+            "<td>" + esc(row.source || "—") + "</td>" +
+            '<td><button type="button" class="tiny-btn browse-open" data-txid="' +
+              esc(row.txid) + '">Open</button></td>' +
+            "</tr>";
+        }).join("");
+      }
+    } catch (error) {
+      browseRows.innerHTML =
+        '<tr><td colspan="7"><span class="flash flash-error">' +
+        esc(error.message || "Could not load transactions.") + "</span></td></tr>";
+      if (browseEmpty) browseEmpty.hidden = true;
+    }
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    runSearch(input.value.trim());
+  });
+
+  if (clear) {
+    clear.addEventListener("click", function () {
+      input.value = "";
+      region.innerHTML =
+        '<section class="panel"><div class="panel-body empty-state" id="idle-state">' +
+        "<p>Enter a transaction id or address above to begin an analysis.</p>" +
+        "</div></section>";
+      input.focus();
+    });
+  }
+
+  if (browseForm) {
+    browseForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      browseState.page = 1;
+      browseState.pageSize = browsePageSize ? parseInt(browsePageSize.value, 10) : 25;
+      loadTransactions();
+    });
+  }
+
+  if (browseReset) {
+    browseReset.addEventListener("click", function () {
+      if (browseQ) browseQ.value = "";
+      if (browseLabel) browseLabel.value = "";
+      if (browseRisk) browseRisk.value = "";
+      if (browseSort) browseSort.value = "created_at";
+      if (browseDirection) browseDirection.value = "desc";
+      if (browsePageSize) browsePageSize.value = "25";
+      browseState.page = 1;
+      browseState.pageSize = 25;
+      loadTransactions();
+    });
+  }
+
+  if (browsePrev) {
+    browsePrev.addEventListener("click", function () {
+      if (browseState.page > 1) {
+        browseState.page -= 1;
+        loadTransactions();
+      }
+    });
+  }
+
+  if (browseNext) {
+    browseNext.addEventListener("click", function () {
+      browseState.page += 1;
+      loadTransactions();
+    });
+  }
+
+  if (browseRows) {
+    browseRows.addEventListener("click", function (event) {
+      var open = event.target.closest("[data-txid]");
+      if (open) runSearch(open.getAttribute("data-txid"));
+    });
+  }
+
+  loadTransactions();
+
+  document.addEventListener("click", function (event) {
+    var chip = event.target.closest(".chip[data-query]");
+    if (chip) runSearch(chip.getAttribute("data-query"));
+  });
+
+  if (historyClear) {
+    historyClear.addEventListener("click", async function () {
+      try {
+        await window.ChainTrace.apiRequest("/api/transactions/search/history/clear", { method: "POST" });
+      } catch (err) {
+        /* history is cosmetic; ignore failures */
+      }
+      renderHistory([]);
+    });
+  }
+})();
+</script>
+{% endblock %}

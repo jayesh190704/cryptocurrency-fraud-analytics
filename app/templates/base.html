@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ page_title|default('Dashboard') }}{% endblock %} · Crypto Fraud Investigation Platform</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  {% block extra_css %}{% endblock %}
+</head>
+<body class="app-shell">
+
+  <!-- Inline icon sprite: keeps the UI dependency-free and offline-capable. -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.2 7.1l8.6-1.4M6.3 8.2l4.4 7.6M16.8 7.3l-3.9 8.5"/></symbol>
+    <symbol id="i-tracing" viewBox="0 0 24 24"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 12h6M12 7v10M14 12h4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.2-2.9 7.9-7 9-4.1-1.1-7-4.8-7-9V6z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5M9 13h7M9 17h7"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5"/><path d="M15 8l4 4-4 4M19 12H9"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+  </svg>
+
+  {% if current_user.is_authenticated %}
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="brand-mark">CF</span>
+      <span class="brand-text">
+        <strong>ChainTrace</strong>
+        <small>Crypto Fraud Investigation</small>
+      </span>
+    </div>
+
+    <nav class="nav" aria-label="Primary">
+      {% for item in nav_items %}
+        {% if item.enabled and item.endpoint %}
+          <a class="nav-item {% if request.endpoint == item.endpoint %}is-active{% endif %}"
+             href="{{ url_for(item.endpoint) }}">
+            <svg class="nav-icon"><use href="#{{ item.icon }}"></use></svg>
+            <span>{{ item.label }}</span>
+          </a>
+        {% else %}
+          <span class="nav-item is-disabled" title="Available in a later development phase">
+            <svg class="nav-icon"><use href="#{{ item.icon }}"></use></svg>
+            <span>{{ item.label }}</span>
+            <em class="nav-badge">soon</em>
+          </span>
+        {% endif %}
+      {% endfor %}
+    </nav>
+
+    <form class="sidebar-foot" method="post" action="{{ url_for('auth.logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="nav-item nav-logout">
+        <svg class="nav-icon"><use href="#i-logout"></use></svg>
+        <span>Logout</span>
+      </button>
+    </form>
+  </aside>
+  {% endif %}
+
+  <div class="app-main {% if not current_user.is_authenticated %}is-public{% endif %}">
+    {% if current_user.is_authenticated %}
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn sidebar-toggle" type="button" data-sidebar-toggle
+                aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation">
+          <span></span><span></span><span></span>
+        </button>
+        <div>
+          <h1 class="page-title">{{ self.page_title() }}</h1>
+          <nav class="breadcrumbs" aria-label="Breadcrumb">
+            <span>Home</span>
+            <span class="sep">/</span>
+            <span class="current">{{ self.page_title() }}</span>
+          </nav>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="user-chip">
+          <span class="avatar">{{ current_user.initials }}</span>
+          <span class="user-meta">
+            <strong>{{ current_user.display_name }}</strong>
+            <small>{{ current_user.role|capitalize }}</small>
+          </span>
+        </div>
+      </div>
+    </header>
+    {% endif %}
+
+    <main class="content">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <div class="flash-stack">
+            {% for category, message in messages %}
+              <div class="flash flash-{{ category }}" role="status">
+                <svg class="flash-icon"><use href="#i-{{ 'warning' if category in ['error','warning'] else 'shield' }}"></use></svg>
+                <span>{{ message }}</span>
+                <button type="button" class="flash-close" data-dismiss aria-label="Dismiss">&times;</button>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+
+    {% if current_user.is_authenticated %}
+    <footer class="app-foot">
+      <span>Cryptocurrency Fraud Investigation Platform</span>
+      <span class="dot">·</span>
+      <span>Model outputs and graph inferences are investigative indicators, not proof of criminal conduct.</span>
+    </footer>
+    {% endif %}
+  </div>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

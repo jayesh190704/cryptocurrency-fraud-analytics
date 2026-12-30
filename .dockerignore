@@ -1,0 +1,33 @@
+.git
+.gitignore
+.github
+.idea
+.vscode
+
+# Virtual environments / caches
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+.pytest_cache
+.coverage
+htmlcov
+
+# Local secrets — never baked into an image
+.env
+.env.*
+!.env.example
+
+# Runtime data (mounted as a volume instead)
+instance
+trained_models
+reports
+datasets/raw
+datasets/processed
+app/static/exports
+
+# Docs & tests are not needed inside the runtime image
+tests
+*.md
+!datasets/README.md

@@ -1,0 +1,508 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/vendor/plotly.min.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var data = {
+      classification: {
+        available: {{ stats.transaction_classification.available|tojson }},
+        total: {{ stats.transaction_classification.total|tojson }},
+        licit: {{ stats.transaction_classification.licit|tojson }},
+        illicit: {{ stats.transaction_classification.illicit|tojson }},
+        unknown: {{ stats.transaction_classification.unknown|tojson }}
+      },
+      timeSteps: {
+        available: {{ stats.transaction_time_steps.available|tojson }},
+        labels: {{ stats.transaction_time_steps.labels|tojson }},
+        transactions: {{ stats.transaction_time_steps.transactions|tojson }},
+        licit: {{ stats.transaction_time_steps.licit|tojson }},
+        illicit: {{ stats.transaction_time_steps.illicit|tojson }}
+      },
+      risk: {
+        available: {{ ((stats.fraud.low + stats.fraud.medium + stats.fraud.high) > 0)|tojson }},
+        low: {{ stats.fraud.low|tojson }},
+        medium: {{ stats.fraud.medium|tojson }},
+        high: {{ stats.fraud.high|tojson }}
+      },
+      investigationStatuses: {
+        available: {{ stats.investigation_statuses.available|tojson }},
+        labels: {{ stats.investigation_statuses.labels|tojson }},
+        counts: {{ stats.investigation_statuses.counts|tojson }}
+      },
+      confusionMatrix: {{ stats.active_model.confusion_matrix|tojson }}
+    };
+
+    var commonLayout = {
+      autosize: true,
+      paper_bgcolor: "rgba(0,0,0,0)",
+      plot_bgcolor: "rgba(0,0,0,0)",
+      font: { family: "Inter, Segoe UI, sans-serif", color: "#64748B", size: 12 },
+      hoverlabel: { bgcolor: "#17243B", bordercolor: "#17243B", font: { color: "#FFFFFF" } },
+      margin: { l: 50, r: 18, t: 18, b: 48 }
+    };
+    var config = { responsive: true, displaylogo: false };
+
+    function showMessage(host, message, isError) {
+      host.replaceChildren();
+      var state = document.createElement("div");
+      state.className = "empty-state chart-empty" + (isError ? " chart-error" : "");
+      state.setAttribute("role", isError ? "alert" : "status");
+      var text = document.createElement("p");
+      text.textContent = message;
+      state.appendChild(text);
+      host.appendChild(state);
+    }
+
+    function draw(id, traces, layout, isAvailable, emptyMessage) {
+      var host = document.getElementById(id);
+      if (!isAvailable) {
+        showMessage(host, emptyMessage, false);
+        return;
+      }
+      if (!window.Plotly || typeof window.Plotly.newPlot !== "function") {
+        showMessage(host, "Interactive charts could not load. Refresh the page to try again.", true);
+        return;
+      }
+      host.replaceChildren();
+      try {
+        window.Plotly.newPlot(host, traces, layout, config).catch(function () {
+          showMessage(host, "This chart is temporarily unavailable.", true);
+        });
+      } catch (error) {
+        showMessage(host, "This chart is temporarily unavailable.", true);
+      }
+    }
+
+    var classification = data.classification;
+    draw("transaction-classification-chart", [{
+      type: "pie",
+      hole: 0.66,
+      sort: false,
+      labels: ["Licit", "Illicit", "Unknown"],
+      values: [classification.licit, classification.illicit, classification.unknown],
+      marker: {
+        colors: ["#17845B", "#C64052", "#94A3B8"],
+        line: { color: "#FFFFFF", width: 2 }
+      },
+      textinfo: "none",
+      hovertemplate: "%{label}: %{value:,} transactions (%{percent})<extra></extra>"
+    }], Object.assign({}, commonLayout, {
+      margin: { l: 8, r: 8, t: 8, b: 42 },
+      showlegend: true,
+      legend: { orientation: "h", x: 0.5, xanchor: "center", y: -0.08, font: { size: 11 } },
+      annotations: [{
+        text: "<b>" + classification.total.toLocaleString() + "</b><br><span style='font-size:11px'>transactions</span>",
+        showarrow: false,
+        x: 0.5,
+        y: 0.53,
+        font: { color: "#263650", size: 19 }
+      }]
+    }), classification.available, "No stored transactions are available.");
+
+    var steps = data.timeSteps;
+    draw("transaction-activity-chart", [{
+      type: "scatter",
+      mode: "lines+markers",
+      name: "Transactions",
+      x: steps.labels,
+      y: steps.transactions,
+      line: { color: "#3478E5", width: 3 },
+      marker: { color: "#3478E5", size: 7 },
+      fill: "tozeroy",
+      fillcolor: "rgba(52, 120, 229, 0.10)",
+      hovertemplate: "Time step %{x}<br>%{y:,} transactions<extra></extra>"
+    }], Object.assign({}, commonLayout, {
+      xaxis: { title: "Time step", type: "linear", dtick: 1, gridcolor: "rgba(0,0,0,0)" },
+      yaxis: { title: "Transactions", rangemode: "tozero", gridcolor: "#E8EDF4", zeroline: false }
+    }), steps.available, "No transactions have an assigned time step.");
+
+    var knownByStep = steps.licit.reduce(function (sum, value, index) {
+      return sum + value + steps.illicit[index];
+    }, 0);
+    draw("licit-illicit-by-step-chart", [
+      {
+        type: "bar",
+        name: "Licit",
+        x: steps.labels,
+        y: steps.licit,
+        marker: { color: "#17845B" },
+        hovertemplate: "Time step %{x}<br>Licit: %{y:,}<extra></extra>"
+      },
+      {
+        type: "bar",
+        name: "Illicit",
+        x: steps.labels,
+        y: steps.illicit,
+        marker: { color: "#C64052" },
+        hovertemplate: "Time step %{x}<br>Illicit: %{y:,}<extra></extra>"
+      }
+    ], Object.assign({}, commonLayout, {
+      barmode: "group",
+      bargap: 0.28,
+      xaxis: { title: "Time step", type: "linear", dtick: 1, gridcolor: "rgba(0,0,0,0)" },
+      yaxis: { title: "Transactions", rangemode: "tozero", gridcolor: "#E8EDF4", zeroline: false },
+      legend: { orientation: "h", x: 0.5, xanchor: "center", y: 1.12 }
+    }), steps.available && knownByStep > 0, "No labeled licit or illicit transactions have an assigned time step.");
+
+    var risk = data.risk;
+    draw("risk-distribution-chart", [{
+      type: "bar",
+      x: ["Low", "Medium", "High"],
+      y: [risk.low, risk.medium, risk.high],
+      marker: { color: ["#17845B", "#B66B14", "#C64052"], line: { width: 0 } },
+      hovertemplate: "%{x} risk: %{y:,} stored assessments<extra></extra>"
+    }], Object.assign({}, commonLayout, {
+      xaxis: { title: "Stored risk category", gridcolor: "rgba(0,0,0,0)" },
+      yaxis: { title: "Assessments", rangemode: "tozero", gridcolor: "#E8EDF4", zeroline: false },
+      bargap: 0.42
+    }), risk.available, "No low, medium, or high risk assessments are stored.");
+
+    var statuses = data.investigationStatuses;
+    var statusPalette = ["#3478E5", "#6654D9", "#17845B", "#94A3B8", "#07889B", "#B66B14"];
+    draw("investigation-status-chart", [{
+      type: "pie",
+      hole: 0.6,
+      sort: false,
+      labels: statuses.labels,
+      values: statuses.counts,
+      marker: {
+        colors: statuses.labels.map(function (_label, index) {
+          return statusPalette[index % statusPalette.length];
+        })
+      },
+      hovertemplate: "%{label}: %{value:,} investigations (%{percent})<extra></extra>"
+    }], Object.assign({}, commonLayout, {
+      margin: { l: 8, r: 8, t: 8, b: 42 },
+      showlegend: true,
+      legend: { orientation: "h", x: 0.5, xanchor: "center", y: -0.08, font: { size: 11 } }
+    }), statuses.available, "No investigations are available.");
+
+    var matrix = data.confusionMatrix;
+    var hasMatrix = Array.isArray(matrix) && matrix.length === 2;
+    draw("model-confusion-chart", hasMatrix ? [{
+      type: "heatmap",
+      x: ["Licit", "Illicit"],
+      y: ["Licit", "Illicit"],
+      z: matrix,
+      text: matrix.map(function (row) { return row.map(function (value) { return value.toLocaleString(); }); }),
+      texttemplate: "%{text}",
+      textfont: { size: 20, color: "#17243B" },
+      colorscale: [[0, "#F2F6FC"], [1, "#6D91DF"]],
+      showscale: false,
+      xgap: 5,
+      ygap: 5,
+      hovertemplate: "Actual %{y}<br>Predicted %{x}<br>%{z:,} records<extra></extra>"
+    }] : [], Object.assign({}, commonLayout, {
+      margin: { l: 86, r: 18, t: 18, b: 62 },
+      xaxis: { title: "Predicted", side: "bottom", fixedrange: true },
+      yaxis: { title: "Actual", autorange: "reversed", fixedrange: true },
+      annotations: []
+    }), hasMatrix, {{ ("No held-out confusion matrix is recorded for the active model." if stats.active_model.available else "No active model is available for evaluation.")|tojson }});
+  }());
+</script>
+{% endblock %}
+
+{% block content %}
+<section class="page-heading-row">
+  <div>
+    <h2>Project overview</h2>
+    <p>Current transaction, investigation and model activity across the platform.</p>
+  </div>
+  <div class="quick-actions">
+    <a class="btn btn-primary" href="{{ url_for('transactions.search_page') }}">Search transaction</a>
+    <a class="tiny-btn" href="{{ url_for('investigations.index') }}">Open investigations</a>
+  </div>
+</section>
+
+<section class="stat-grid">
+  <article class="stat-card accent-blue">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-search"></use></svg>
+    <span class="stat-label">Total transactions</span>
+    <span class="stat-value">
+      {% if stats.investigations.available %}{{ '{:,}'.format(stats.investigations.transactions) }}{% else %}0{% endif %}
+    </span>
+    <span class="stat-foot">Stored investigation records</span>
+  </article>
+  <article class="stat-card accent-red">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+    <span class="stat-label">Known illicit</span>
+    <span class="stat-value">
+      {% if stats.investigations.available %}{{ '{:,}'.format(stats.investigations.labelled_illicit) }}{% else %}0{% endif %}
+    </span>
+    <span class="stat-foot">Ground-truth dataset label</span>
+  </article>
+  <article class="stat-card accent-green">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+    <span class="stat-label">Known licit</span>
+    <span class="stat-value">
+      {% if stats.investigations.available %}{{ '{:,}'.format(stats.investigations.labelled_licit) }}{% else %}0{% endif %}
+    </span>
+    <span class="stat-foot">Ground-truth dataset label</span>
+  </article>
+  <article class="stat-card accent-warn">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-warning"></use></svg>
+    <span class="stat-label">Unknown transactions</span>
+    <span class="stat-value">
+      {% if stats.investigations.available %}{{ '{:,}'.format(stats.investigations.transactions - stats.investigations.labelled_illicit - stats.investigations.labelled_licit) }}{% else %}0{% endif %}
+    </span>
+    <span class="stat-foot">Unlabeled records</span>
+  </article>
+  <article class="stat-card accent-purple">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+    <span class="stat-label">Investigations</span>
+    <span class="stat-value">{{ '{:,}'.format(stats.workspace.total) }}</span>
+    <span class="stat-foot">{{ stats.workspace.open }} open or active</span>
+  </article>
+  <article class="stat-card accent-cyan">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-chart"></use></svg>
+    <span class="stat-label">Predictions</span>
+    <span class="stat-value">{{ '{:,}'.format(stats.fraud.total) }}</span>
+    <span class="stat-foot">{{ stats.fraud.high }} high risk</span>
+  </article>
+  <article class="stat-card accent-blue">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-chart"></use></svg>
+    <span class="stat-label">Active model</span>
+    {% if stats.active_model.available %}
+      <span class="stat-value stat-value-sm">{{ stats.active_model.version }}</span>
+      <span class="stat-foot">{{ stats.active_model.algorithm }}</span>
+    {% else %}
+      <span class="stat-value stat-value-sm">Not active</span>
+      <span class="stat-foot">Train and activate a model</span>
+    {% endif %}
+  </article>
+  <article class="stat-card accent-warn">
+    <svg class="stat-icon" aria-hidden="true"><use href="#i-report"></use></svg>
+    <span class="stat-label">Dataset status</span>
+    {% if stats.investigations.available %}
+      <span class="stat-value stat-value-sm">Imported</span>
+      <span class="stat-foot">{{ stats.investigations.imported_datasets }} usable dataset(s)</span>
+    {% else %}
+      <span class="stat-value stat-value-sm">Not imported</span>
+      <span class="stat-foot">Upload or generate a dataset</span>
+    {% endif %}
+  </article>
+</section>
+
+<section class="dashboard-chart-grid" aria-label="Project analytics">
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Transaction classification</h2>
+        <span class="panel-hint">Stored labels · unknown remains separate</span>
+      </div>
+      <span class="panel-hint">{{ stats.transaction_classification.total }} transactions</span>
+    </header>
+    <div class="panel-body dashboard-chart-body">
+      <div id="transaction-classification-chart" class="chart-host dashboard-chart-host"
+           role="img" aria-label="Licit, illicit, and unknown transaction distribution">
+        <div class="chart-loading" role="status">Loading chart…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Transaction activity</h2>
+        <span class="panel-hint">All available time steps</span>
+      </div>
+      <span class="panel-hint">Rows without a time step are omitted</span>
+    </header>
+    <div class="panel-body dashboard-chart-body">
+      <div id="transaction-activity-chart" class="chart-host dashboard-chart-host"
+           role="img" aria-label="Transaction count by time step">
+        <div class="chart-loading" role="status">Loading chart…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Licit vs illicit by time step</h2>
+        <span class="panel-hint">Known labels only · unknown labels are excluded</span>
+      </div>
+    </header>
+    <div class="panel-body dashboard-chart-body">
+      <div id="licit-illicit-by-step-chart" class="chart-host dashboard-chart-host"
+           role="img" aria-label="Licit and illicit transaction counts by time step">
+        <div class="chart-loading" role="status">Loading chart…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Risk distribution</h2>
+        <span class="panel-hint">Low, medium, and high categories · unknown omitted</span>
+      </div>
+      <span class="panel-hint">{{ stats.fraud.low + stats.fraud.medium + stats.fraud.high }} categorized assessments</span>
+    </header>
+    <div class="panel-body dashboard-chart-body">
+      <div id="risk-distribution-chart" class="chart-host dashboard-chart-host"
+           role="img" aria-label="Stored risk assessment counts">
+        <div class="chart-loading" role="status">Loading chart…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Investigation status</h2>
+        <span class="panel-hint">Counts by stored case status</span>
+      </div>
+      <span class="panel-hint">{{ stats.workspace.total }} investigations</span>
+    </header>
+    <div class="panel-body dashboard-chart-body">
+      <div id="investigation-status-chart" class="chart-host dashboard-chart-host"
+           role="img" aria-label="Investigation counts by status">
+        <div class="chart-loading" role="status">Loading chart…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div>
+        <h2>Model performance</h2>
+        {% if stats.active_model.available %}
+          <span class="panel-hint">
+            {{ stats.active_model.name }} · {{ stats.active_model.version }} ·
+            {% if stats.active_model.split_strategy %}{{ stats.active_model.split_strategy|capitalize }} split{% else %}split metadata unavailable{% endif %}
+          </span>
+        {% else %}
+          <span class="panel-hint">No active model</span>
+        {% endif %}
+      </div>
+      {% if stats.active_model.available %}
+        <span class="model-status"><i></i>{{ stats.active_model.algorithm }}</span>
+      {% endif %}
+    </header>
+    <div class="panel-body model-prediction-body">
+      <p class="chart-note">Rows are actual labels; columns are model predictions. The matrix is shown only when stored held-out evaluation results are available.</p>
+      <div id="model-confusion-chart" class="chart-host dashboard-confusion-host"
+           role="img" aria-label="Active model confusion matrix">
+        <div class="chart-loading" role="status">Loading evaluation…</div>
+      </div>
+      {% if stats.active_model.available %}
+        <div class="model-metric-grid">
+          {% set metrics = [
+            ('Accuracy', stats.active_model.metrics.accuracy, 'cyan'),
+            ('Precision', stats.active_model.metrics.precision, 'purple'),
+            ('Recall', stats.active_model.metrics.recall, 'amber'),
+            ('F1 score', stats.active_model.metrics.f1, 'pink')
+          ] %}
+          {% for label, value, tone in metrics %}
+            <article class="model-metric model-metric-{{ tone }}">
+              <span>{{ label }}</span>
+              <strong>{% if value is not none %}{{ '{:.1%}'.format(value) }}{% else %}—{% endif %}</strong>
+              <div class="model-metric-track">
+                <i style="width:{% if value is not none %}{{ ((value * 100) | round(1)) }}%{% else %}0%{% endif %}"></i>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  </section>
+</section>
+
+<section class="dashboard-recent-grid" aria-label="Recent investigations and transactions">
+  <section class="panel">
+    <header class="panel-head">
+      <h2>Recent investigations</h2>
+      <a class="link-btn" href="{{ url_for('investigations.index') }}">View all</a>
+    </header>
+    <div class="panel-body table-scroll">
+      {% if stats.recent_investigations %}
+      <table class="data-table dashboard-recent-table">
+        <thead>
+          <tr><th>Case</th><th>Status</th><th>Risk</th><th>Updated</th></tr>
+        </thead>
+        <tbody>
+          {% for item in stats.recent_investigations %}
+          <tr>
+            <td>
+              <a href="{{ url_for('investigations.detail_page', investigation_id=item.id) }}">#{{ item.id }} · {{ item.title }}</a>
+            </td>
+            <td><span class="pill pill-{{ item.status|replace('_', '-') }}">{{ item.status|replace('_', ' ') }}</span></td>
+            <td><span class="pill pill-{{ item.risk_level }}">{{ item.risk_level }}</span></td>
+            <td>{% if item.updated_at %}{{ item.updated_at[:16]|replace('T', ' ') }}{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-state dashboard-table-empty">
+        <p>No investigations are available to you yet.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <h2>Recent transactions</h2>
+      <a class="link-btn" href="{{ url_for('transactions.search_page') }}">Search transactions</a>
+    </header>
+    <div class="panel-body table-scroll">
+      {% if stats.recent_transactions %}
+      <table class="data-table dashboard-recent-table">
+        <thead>
+          <tr><th>Transaction</th><th>Label</th><th>Time step</th><th>Source</th></tr>
+        </thead>
+        <tbody>
+          {% for item in stats.recent_transactions %}
+          <tr>
+            <td class="mono" title="{{ item.txid }}">{{ item.txid|truncate(24, True) }}</td>
+            <td><span class="pill pill-{{ item.label }}">{{ item.label }}</span></td>
+            <td class="num">{% if item.time_step is not none %}{{ item.time_step }}{% else %}—{% endif %}</td>
+            <td>{{ item.source or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-state dashboard-table-empty">
+        <p>No stored transactions are available yet.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</section>
+
+<section class="panel recent-activity-row">
+  <header class="panel-head">
+    <h2>Recent activity</h2>
+    <span class="panel-hint">Latest 10 audit events</span>
+  </header>
+  <div class="panel-body">
+    {% if stats.recent_activity %}
+      <ul class="activity">
+        {% for event in stats.recent_activity %}
+          <li class="activity-row">
+            <span class="status-dot status-{{ event.status }}"></span>
+            <div class="activity-main">
+              <strong>{{ event.action }}</strong>
+              <small>{{ event.target or '—' }}{% if event.ip_address %} · {{ event.ip_address }}{% endif %}</small>
+            </div>
+            <time class="activity-time" datetime="{{ event.created_at }}">
+              {{ event.created_at[:19].replace('T', ' ') if event.created_at else '' }}
+            </time>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="empty-state">
+        <p>No activity recorded yet.</p>
+      </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+
+{% block title %}Graph Visualization{% endblock %}
+{% block page_title %}Graph Visualization{% endblock %}
+
+{% block content %}
+<div class="graph-layout">
+
+  <!-- ---------------------------------------------------------- controls -->
+  <aside class="panel graph-panel">
+    <header class="panel-head"><h2>Build graph</h2></header>
+    <div class="panel-body">
+      <form id="graph-form" class="form" autocomplete="off" novalidate>
+        <label class="field">
+          <span class="field-label">Graph model</span>
+          <select id="g-type">
+            <option value="transaction">Transaction graph (A → B: B spent A)</option>
+            <option value="address">Address graph (projected fund flow)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Seed (optional)</span>
+          <input type="text" id="g-seed" spellcheck="false"
+                 placeholder="TXID / address — leave blank for a filtered sub-graph">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Depth</span>
+            <input type="number" id="g-depth" min="1" max="5" value="2">
+          </label>
+          <label class="field">
+            <span class="field-label">Direction</span>
+            <select id="g-direction">
+              <option value="both">Both</option>
+              <option value="forward">Forward (outgoing)</option>
+              <option value="backward">Backward (incoming)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Dataset</span>
+          <select id="g-dataset">
+            <option value="">All imported datasets</option>
+            {% for dataset in datasets %}
+              <option value="{{ dataset.id }}">
+                {{ dataset.name }} · {{ dataset.source }}{% if dataset.is_synthetic %} (synthetic){% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Source</span>
+          <input type="text" id="g-source" spellcheck="false" placeholder="e.g. elliptic, mempool">
+        </label>
+
+        <div class="field">
+          <span class="field-label">Labels</span>
+          <div class="check-row">
+            <label class="checkbox"><input type="checkbox" class="g-label" value="illicit"> illicit</label>
+            <label class="checkbox"><input type="checkbox" class="g-label" value="licit"> licit</label>
+            <label class="checkbox"><input type="checkbox" class="g-label" value="unknown"> unknown</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Risk categories</span>
+          <div class="check-row">
+            <label class="checkbox"><input type="checkbox" class="g-risk" value="high"> high</label>
+            <label class="checkbox"><input type="checkbox" class="g-risk" value="medium"> medium</label>
+            <label class="checkbox"><input type="checkbox" class="g-risk" value="low"> low</label>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Min value (sat)</span>
+            <input type="number" id="g-minvalue" min="0" placeholder="any">
+          </label>
+          <label class="field">
+            <span class="field-label">Max nodes</span>
+            <input type="number" id="g-maxnodes" min="1" max="2000" value="150">
+          </label>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="g-build">Build graph</button>
+        <p class="search-help muted" id="g-hint">
+          {% if stats.available %}
+            {{ '{:,}'.format(stats.transaction_nodes) }} transactions and
+            {{ '{:,}'.format(stats.address_nodes) }} addresses are stored.
+          {% else %}
+            No dataset imported yet — generate the synthetic fixture (admin API) or import Elliptic data first.
+          {% endif %}
+        </p>
+      </form>
+    </div>
+  </aside>
+
+  <!-- ------------------------------------------------------------- stage -->
+  <section class="panel graph-stage">
+    <header class="panel-head">
+      <h2 id="graph-title">Transaction network</h2>
+      <div class="graph-toolbar">
+        <select id="g-layout" title="Layout">
+          <option value="cose">Force (cose)</option>
+          <option value="breadthfirst">Breadth-first</option>
+          <option value="circle">Circle</option>
+          <option value="concentric">Concentric</option>
+          <option value="grid">Grid</option>
+        </select>
+        <input type="search" id="g-find" placeholder="Find node…" spellcheck="false">
+        <button type="button" class="icon-btn" id="g-zoom-in" title="Zoom in">+</button>
+        <button type="button" class="icon-btn" id="g-zoom-out" title="Zoom out">−</button>
+        <button type="button" class="icon-btn" id="g-fit" title="Fit">⤢</button>
+        <button type="button" class="tool-btn" id="g-suspicious" title="Highlight suspicious nodes">Highlight suspicion</button>
+        <button type="button" class="tool-btn" id="g-expand" title="Expand from the selected node">Expand</button>
+        <button type="button" class="tool-btn" id="g-png" title="Export PNG">PNG</button>
+        <button type="button" class="tool-btn" id="g-svg" title="Export SVG">SVG</button>
+      </div>
+    </header>
+    <div class="graph-canvas-wrap">
+      <div id="cy"></div>
+      <div class="graph-status" id="graph-status">
+        <div class="empty-state">
+          <p>No graph built yet.</p>
+          <p class="muted">Set a seed or filters on the left, then press <strong>Build graph</strong>.</p>
+        </div>
+      </div>
+      <div class="graph-busy" id="graph-busy" hidden>
+        <span class="spinner" aria-hidden="true"></span><p>Building graph…</p>
+      </div>
+    </div>
+    <div class="graph-legend">
+      <span class="legend-item"><i class="dot dot-illicit"></i> illicit</span>
+      <span class="legend-item"><i class="dot dot-licit"></i> licit</span>
+      <span class="legend-item"><i class="dot dot-unknown"></i> unknown</span>
+      <span class="legend-item"><i class="dot dot-high"></i> high risk</span>
+      <span class="legend-item"><i class="line line-solid"></i> observed (UTXO)</span>
+      <span class="legend-item"><i class="line line-dashed"></i> dataset edge (no value)</span>
+    </div>
+  </section>
+
+  <!-- --------------------------------------------------------- inspector -->
+  <aside class="panel graph-panel">
+    <header class="panel-head">
+      <h2>Inspector</h2>
+      <span class="panel-hint" id="inspector-hint">Select a node or edge</span>
+    </header>
+    <div class="panel-body" id="inspector">
+      <div class="empty-state"><p>Nothing selected.</p></div>
+    </div>
+
+    <header class="panel-head"><h2>Network metrics</h2></header>
+    <div class="panel-body" id="metrics-panel">
+      <div class="empty-state"><p>Build a graph to see metrics.</p></div>
+    </div>
+
+    <header class="panel-head"><h2>Subgraph label distribution</h2></header>
+    <div class="panel-body">
+      <div id="g-label-chart" class="chart-host">
+        <div class="empty-state"><p>Build a graph to see stored labels.</p></div>
+      </div>
+    </div>
+
+    <header class="panel-head"><h2>Subgraph relationship types</h2></header>
+    <div class="panel-body">
+      <div id="g-edge-chart" class="chart-host">
+        <div class="empty-state"><p>Build a graph to see its stored edge types.</p></div>
+      </div>
+    </div>
+
+    <header class="panel-head"><h2>Shortest path</h2></header>
+    <div class="panel-body">
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">From node id</span>
+          <input type="text" id="path-from" class="mono" spellcheck="false" placeholder="tx:… / addr:…">
+        </label>
+        <label class="field">
+          <span class="field-label">To node id</span>
+          <input type="text" id="path-to" class="mono" spellcheck="false" placeholder="tx:… / addr:…">
+        </label>
+      </div>
+      <button type="button" class="btn btn-block" id="path-run">Find path</button>
+      <div id="path-result" class="path-result"></div>
+    </div>
+
+    <header class="panel-head"><h2>Interpretation notes</h2></header>
+    <div class="panel-body">
+      <ul class="note-list" id="graph-notes">
+        <li>{{ 'Select nodes to copy their ids into the path finder.' }}</li>
+      </ul>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">window.CHAINTRACE_GRAPH = {{ {'datasets': datasets, 'stats': stats}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/vendor/cytoscape.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/graph_view.js') }}"></script>
+{% endblock %}

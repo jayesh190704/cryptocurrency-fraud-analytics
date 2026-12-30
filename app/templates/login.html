@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}Sign in{% endblock %}
+{% block page_title %}Sign in{% endblock %}
+
+{% block content %}
+<div class="auth-layout">
+  <section class="auth-hero">
+    <span class="hero-badge">MSc IT Research Project</span>
+    <h2>Cryptocurrency Fraud Chain Tracing<br>and Visualization</h2>
+    <p>
+      Investigate Bitcoin transactions using graph analytics, multi-hop fund-flow
+      tracing, machine-learning classification and explainable risk scoring.
+    </p>
+    <ul class="hero-points">
+      <li>Transaction &amp; address search</li>
+      <li>Interactive transaction graphs</li>
+      <li>Multi-hop fraud chain tracing</li>
+      <li>Explainable ML risk assessment</li>
+    </ul>
+  </section>
+
+  <section class="auth-card">
+    <div class="auth-card-head">
+      <span class="brand-mark">CF</span>
+      <h3>Investigator Login</h3>
+      <p>Sign in with your registered investigator account.</p>
+    </div>
+
+    <form method="post" action="{{ url_for('auth.login') }}" class="form" id="login-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if request.args.get('next') %}
+        <input type="hidden" name="next" value="{{ request.args.get('next') }}">
+      {% endif %}
+
+      <label class="field">
+        <span class="field-label">Email address</span>
+        <input type="email" name="email" value="{{ email or '' }}" required
+               autocomplete="username" autofocus placeholder="investigator@example.org">
+      </label>
+
+      <label class="field">
+        <span class="field-label">Password</span>
+        <span class="password-field">
+          <input type="password" name="password" id="login-password" required
+                 autocomplete="current-password" placeholder="••••••••">
+          <button type="button" class="password-toggle" id="password-toggle" aria-label="Show password"
+                  aria-pressed="false">Show</button>
+        </span>
+      </label>
+
+      <label class="checkbox">
+        <input type="checkbox" name="remember" value="1">
+        <span>Keep me signed in on this device</span>
+      </label>
+
+      <button type="submit" class="btn btn-primary btn-block" id="login-submit">Sign in</button>
+    </form>
+
+    <p class="auth-hint">
+      No account yet? An administrator creates investigator accounts with
+      <code>flask create-user</code>.
+    </p>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var form = document.getElementById("login-form");
+  var password = document.getElementById("login-password");
+  var toggle = document.getElementById("password-toggle");
+  var submit = document.getElementById("login-submit");
+
+  if (toggle && password) {
+    toggle.addEventListener("click", function () {
+      var show = password.type === "password";
+      password.type = show ? "text" : "password";
+      toggle.textContent = show ? "Hide" : "Show";
+      toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      toggle.setAttribute("aria-pressed", String(show));
+    });
+  }
+
+  if (form && submit) {
+    form.addEventListener("submit", function () {
+      submit.disabled = true;
+      submit.textContent = "Signing in…";
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+
+{% block title %}Fraud Detection{% endblock %}
+{% block page_title %}Fraud Detection{% endblock %}
+
+{% block content %}
+<div class="notice notice-warn" style="margin-bottom:18px">
+  <svg><use href="#i-warning"></use></svg>
+  <span>Schema v3 accepts only five as-of graph features and excludes raw features without
+    verified temporal provenance. Legacy or unversioned models are rejected. Predictions remain
+    investigative indicators, not proof of wrongdoing.</span>
+</div>
+<div class="detect-layout">
+
+  <!-- ------------------------------------------------------------- controls -->
+  <aside class="panel detect-aside">
+    <header class="panel-head">
+      <h2>Score a transaction</h2>
+      <span class="panel-hint">Transaction-scoped</span>
+    </header>
+    <div class="panel-body">
+      {% if not models %}
+        <div class="notice notice-warn">
+          <svg><use href="#i-warning"></use></svg>
+          <span>
+            No trained model is registered yet.
+            <a href="{{ url_for('models.evaluation_page') }}">Train a model</a>
+            on the Model Evaluation page before scoring transactions.
+          </span>
+        </div>
+      {% else %}
+        <form id="predict-form" class="form" autocomplete="off" novalidate>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <select id="p-model">
+              <option value="active">Active model{% if active_model %} · {{ active_model.version }}{% endif %}</option>
+              {% for model in models %}
+                <option value="{{ model.id }}">
+                  {{ model.display_name }} · {{ model.version }}
+                  {% if model.feature_schema_version == 3 %}(schema v3){% else %}(legacy / unsupported){% endif %}
+                  {% if model.is_active %} (active){% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Transaction id (txid)</span>
+            <input type="text" id="p-txid" spellcheck="false" required
+                   placeholder="txid present in the imported dataset">
+          </label>
+          <p class="help-text">
+            Predictions are limited to transactions present in the training dataset.
+            Copy a txid from
+            <a href="{{ url_for('transactions.search_page') }}">Transaction Search</a>.
+          </p>
+
+          <button type="button" class="adv-toggle" id="p-adv" aria-expanded="false">
+            <span>Risk scoring configuration</span>
+            <span class="caret">&#9656;</span>
+          </button>
+          <div class="adv-body" id="p-adv-body" hidden>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">Model weight</span>
+                <input type="number" id="p-wmodel" min="0" max="1" step="0.05" value="0.7">
+              </label>
+              <label class="field">
+                <span class="field-label">Rule weight</span>
+                <input type="number" id="p-wrule" min="0" max="1" step="0.05" value="0.3">
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">High threshold</span>
+                <input type="number" id="p-thigh" min="0" max="100" step="1" value="70">
+              </label>
+              <label class="field">
+                <span class="field-label">Medium threshold</span>
+                <input type="number" id="p-tmed" min="0" max="100" step="1" value="40">
+              </label>
+            </div>
+            <p class="help-text">Weights are normalised. Thresholds classify the blended score.</p>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="p-run">Predict</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <header class="panel-head">
+      <h2>Detections this session</h2>
+      <span class="panel-hint" id="p-stats-hint">
+        {{ stats.total }} stored
+      </span>
+    </header>
+    <div class="panel-body">
+      <div class="metric-grid" id="p-stats">
+        <div class="metric-box">
+          <svg class="metric-icon" aria-hidden="true"><use href="#i-chart"></use></svg>
+          <span class="metric-label">Scored</span>
+          <span class="metric-value">{{ stats.total }}</span>
+        </div>
+        <div class="metric-box">
+          <svg class="metric-icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+          <span class="metric-label">Predicted illicit</span>
+          <span class="metric-value">{{ stats.illicit }}</span>
+        </div>
+        <div class="metric-box">
+          <svg class="metric-icon" aria-hidden="true"><use href="#i-warning"></use></svg>
+          <span class="metric-label">High risk</span>
+          <span class="metric-value">{{ stats.high_risk }}</span>
+        </div>
+      </div>
+      <p class="help-text" style="margin-top:10px">
+        Counts come from the stored prediction table, not from the current form.
+      </p>
+    </div>
+
+    <header class="panel-head"><h2>Interpretation notes</h2></header>
+    <div class="panel-body">
+      <ul class="note-list">
+        <li>Prediction probability is a statistical output, not proof of wrongdoing.</li>
+        <li>The rule score is built only from stored, observable facts.</li>
+        <li>The final assessment blends the two using the configured weights.</li>
+        <li>No address is attributed to any person or organisation.</li>
+      </ul>
+    </div>
+  </aside>
+
+  <!-- --------------------------------------------------------------- result -->
+  <section class="detect-main">
+    <div class="panel">
+      <header class="panel-head">
+        <h2 id="p-result-title">Prediction result</h2>
+        <span class="panel-hint" id="p-result-hint">Not run</span>
+      </header>
+      <div class="panel-body" id="p-result">
+        <div class="empty-state">
+          <p>No prediction yet.</p>
+          <p class="muted">Choose a model, enter a transaction id and press <strong>Predict</strong>.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <header class="panel-head">
+        <h2>Recent risk distribution</h2>
+        <span class="panel-hint">Latest 12 saved predictions</span>
+      </header>
+      <div class="panel-body">
+        <div id="p-risk-chart" class="chart-host">
+          <div class="empty-state"><p>Loading saved prediction data…</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <header class="panel-head">
+        <h2>Recent predictions</h2>
+        <button type="button" class="link-btn" id="p-refresh">Refresh</button>
+      </header>
+      <div class="panel-body table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Transaction</th>
+              <th>Predicted</th>
+              <th class="num">Probability</th>
+              <th class="num">Risk score</th>
+              <th>Risk</th>
+              <th>Model</th>
+              <th>When</th>
+            </tr>
+          </thead>
+          <tbody id="p-recent-rows">
+            {% for row in predictions %}
+              <tr>
+                <td class="mono">{{ row.txid }}</td>
+                <td><span class="pill pill-{{ row.predicted_class }}">{{ row.predicted_class }}</span></td>
+                <td class="num">{{ '%.1f%%'|format((row.probability or 0) * 100) }}</td>
+                <td class="num">{{ '%.1f'|format(row.risk_score or 0) }}</td>
+                <td><span class="pill pill-{{ row.risk_category }}">{{ row.risk_category }}</span></td>
+                <td class="mono">{{ row.model_version }}</td>
+                <td class="mono">{{ row.created_at[:19].replace('T', ' ') if row.created_at else '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <div class="empty-state" id="p-recent-empty" {% if predictions %}hidden{% endif %}>
+          <p>No stored predictions yet.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+window.CHAINTRACE_FRAUD = {{ {
+  'models': models,
+  'active_model': active_model,
+  'stats': stats,
+  'disclaimer': 'A prediction is a statistical indicator produced from stored data. It is not proof of criminal conduct, does not attribute an address to any person or organisation, and must be corroborated by an investigator.'
+}|tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/fraud_detection.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,105 @@
+# ---------------------------------------------------------------------------
+# ChainTrace — local / single-host deployment
+#
+#   cp .env.example .env      # then set SECRET_KEY
+#   docker compose up --build
+#
+# The application HTTP port is bound to localhost for a trusted local reverse
+# proxy. It does not provide TLS. Application artefacts and MySQL data live on
+# separate named volumes; MySQL has no published host port.
+# ---------------------------------------------------------------------------
+services:
+  web:
+    build: .
+    image: chaintrace-web:latest
+    user: "10001:10001"
+    environment:
+      FLASK_ENV: production
+      SECRET_KEY: "${SECRET_KEY:?set SECRET_KEY in .env}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      MYSQL_HOST: db
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:?set MYSQL_DATABASE in .env}"
+      MYSQL_APP_USER: "${MYSQL_APP_USER:?set MYSQL_APP_USER in .env}"
+      MYSQL_APP_PASSWORD: "${MYSQL_APP_PASSWORD:?set MYSQL_APP_PASSWORD in .env}"
+      DATASETS_DIR: /data/datasets
+      TRAINED_MODELS_DIR: /data/trained_models
+      REPORTS_DIR: /data/reports
+      TMPDIR: /tmp/chaintrace
+      PORT: "${PORT:-8000}"
+      WEB_CONCURRENCY: "1"
+      WEB_THREADS: "4"
+      SESSION_COOKIE_SECURE: "true"
+      REMEMBER_COOKIE_SECURE: "true"
+      SESSION_HOURS: "${SESSION_HOURS:-8}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-512}"
+      API_MUTATION_LIMIT: "${API_MUTATION_LIMIT:-60}"
+      API_MUTATION_WINDOW_SECONDS: "${API_MUTATION_WINDOW_SECONDS:-60}"
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+      MEMPOOL_API_BASE: "${MEMPOOL_API_BASE:-https://mempool.space/api}"
+      BLOCKCHAIN_API_TIMEOUT: "${BLOCKCHAIN_API_TIMEOUT:-10}"
+      BLOCKCHAIN_API_MAX_RETRIES: "${BLOCKCHAIN_API_MAX_RETRIES:-3}"
+      BLOCKCHAIN_API_ENABLED: "${BLOCKCHAIN_API_ENABLED:-true}"
+      BLOCKCHAIN_API_CACHE_TTL: "${BLOCKCHAIN_API_CACHE_TTL:-60}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
+      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-20}"
+      DB_POOL_RECYCLE: "${DB_POOL_RECYCLE:-1800}"
+      DB_POOL_TIMEOUT: "${DB_POOL_TIMEOUT:-30}"
+    depends_on:
+      db:
+        condition: service_healthy
+      data-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+    volumes:
+      - chaintrace-data:/data
+    restart: unless-stopped
+
+  data-init:
+    image: chaintrace-web:latest
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /data/datasets /data/trained_models /data/reports
+        for path in /data /data/datasets /data/trained_models /data/reports; do
+          if [ "$(stat -c '%u' "$path")" != "10001" ]; then
+            chown -R 10001:10001 "$path"
+          fi
+        done
+    volumes:
+      - chaintrace-data:/data
+    restart: "no"
+
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: "${MYSQL_DATABASE:?set MYSQL_DATABASE in .env}"
+      MYSQL_USER: "${MYSQL_APP_USER:?set MYSQL_APP_USER in .env}"
+      MYSQL_PASSWORD: "${MYSQL_APP_PASSWORD:?set MYSQL_APP_PASSWORD in .env}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}"
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_unicode_ci"
+      - "--local-infile=0"
+    volumes:
+      - chaintrace-mysql:/var/lib/mysql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD} --silent",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  chaintrace-data:
+  chaintrace-mysql:

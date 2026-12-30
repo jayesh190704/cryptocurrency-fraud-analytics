@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+
+{% block title %}Investigation Details{% endblock %}
+{% block page_title %}Investigation Details{% endblock %}
+
+{% block content %}
+{% if not investigation %}
+<section class="panel">
+  <div class="panel-body">
+    <div class="empty-state">
+      <p>Investigation #{{ investigation_id }} was not found.</p>
+      <p class="muted">It may have been deleted. Return to <a href="{{ url_for('investigations.index') }}">the case list</a>.</p>
+    </div>
+  </div>
+</section>
+{% else %}
+
+<!-- --------------------------------------------------------------- header -->
+<section class="panel">
+  <header class="panel-head">
+    <h2 id="case-title">{{ investigation.title }}</h2>
+    <div class="badge-row" id="case-badges">
+      <span class="pill pill-{{ investigation.status|replace('_', '-') }}" id="badge-status">{{ investigation.status|replace('_', ' ') }}</span>
+      <span class="pill pill-{{ investigation.risk_level }}" id="badge-risk">{{ investigation.risk_level }} risk</span>
+      {% if investigation.has_trace %}<span class="pill pill-anomaly">graph saved</span>{% endif %}
+    </div>
+  </header>
+  <div class="panel-body">
+    <div class="kv-grid" id="case-facts">
+      <div class="kv"><span class="kv-key">Investigation</span><span class="kv-val">#{{ investigation.id }}</span></div>
+      <div class="kv"><span class="kv-key">Investigator</span><span class="kv-val" id="fact-investigator">{{ investigation.investigator.name if investigation.investigator else '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Assignee</span><span class="kv-val" id="fact-assignee">{{ investigation.assignee.name if investigation.assignee else '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Created</span><span class="kv-val" id="fact-created">{{ (investigation.created_at or '')[:16]|replace('T', ' ') or '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Updated</span><span class="kv-val" id="fact-updated">{{ (investigation.updated_at or '')[:16]|replace('T', ' ') or '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Starting transaction</span><span class="kv-val mono" id="fact-txid">{{ investigation.start_txid or '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Starting address</span><span class="kv-val mono" id="fact-address">{{ investigation.start_address or '—' }}</span></div>
+      <div class="kv"><span class="kv-key">Risk score</span><span class="kv-val" id="fact-score">{{ investigation.risk_score if investigation.risk_score is not none else '—' }}</span></div>
+    </div>
+    {% if investigation.description %}
+      <p class="search-help muted" style="margin-top:12px">{{ investigation.description }}</p>
+    {% endif %}
+  </div>
+</section>
+
+<div class="detect-layout">
+
+  <!-- ------------------------------------------------------------ controls -->
+  <aside class="panel detect-aside">
+    <header class="panel-head"><h2>Case controls</h2></header>
+    <div class="panel-body">
+      <form class="form" id="update-form" autocomplete="off">
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Status</span>
+            <select id="u-status">
+              <option value="open">Open</option>
+              <option value="in_progress">In progress</option>
+              <option value="closed">Closed</option>
+              <option value="archived">Archived</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Risk level</span>
+            <select id="u-risk">
+              <option value="unknown">Unknown</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Risk score (0-100)</span>
+            <input type="number" id="u-score" min="0" max="100" step="0.1" placeholder="—">
+          </label>
+          <label class="field">
+            <span class="field-label">Assignee</span>
+            <select id="u-assignee">
+              <option value="">Unassigned</option>
+              {% for person in users %}
+                <option value="{{ person.id }}">{{ person.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="u-submit">Save changes</button>
+      </form>
+    </div>
+
+    <header class="panel-head"><h2>Attach a transaction</h2></header>
+    <div class="panel-body">
+      <form class="form" id="tx-form" autocomplete="off">
+        <label class="field">
+          <span class="field-label">Transaction id</span>
+          <input type="text" id="tx-txid" spellcheck="false" placeholder="Must already be stored" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Relationship</span>
+          <select id="tx-relation">
+            <option value="manual">Manual</option>
+            <option value="tracing">From tracing</option>
+            <option value="seed">Seed</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Note (optional)</span>
+          <input type="text" id="tx-note" placeholder="Why this transaction is relevant">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block" id="tx-submit">Add to case</button>
+      </form>
+    </div>
+
+    <header class="panel-head"><h2>Add a note</h2></header>
+    <div class="panel-body">
+      <form class="form" id="note-form" autocomplete="off">
+        <label class="field">
+          <span class="field-label">Note</span>
+          <textarea id="n-body" rows="3" placeholder="Finding, hypothesis or next step" required></textarea>
+        </label>
+        <button type="submit" class="btn btn-primary btn-block" id="n-submit">Save note</button>
+      </form>
+    </div>
+
+    <header class="panel-head"><h2>Save a trace</h2></header>
+    <div class="panel-body">
+      <form class="form" id="trace-form" autocomplete="off">
+        <label class="field">
+          <span class="field-label">Trace id</span>
+          <input type="text" id="s-traceid" spellcheck="false" placeholder="trace_id from the tracing page">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block" id="s-submit">Save trace to case</button>
+        <p class="search-help muted">
+          Run the trace on the <a href="{{ url_for('trace.tracing_page') }}">Fraud Chain Tracing</a>
+          page, then paste its trace id here to attach the graph evidence to this case.
+        </p>
+      </form>
+    </div>
+
+    <header class="panel-head"><h2>Case history</h2></header>
+    <div class="panel-body">
+      <ul class="history-list" id="history-list"></ul>
+      <div class="empty-state" id="history-empty"><p>No recorded activity yet.</p></div>
+    </div>
+  </aside>
+
+  <!-- ------------------------------------------------------------ evidence -->
+  <section class="detect-main">
+
+    <div class="notice notice-info" id="case-disclaimer">
+      <svg><use href="#i-warning"></use></svg>
+      <span id="disclaimer-text"></span>
+    </div>
+
+    <!-- selected transaction -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Selected transaction</h2>
+        <span class="panel-hint" id="seed-hint">—</span>
+      </header>
+      <div class="panel-body" id="seed-body">
+        <div class="empty-state"><p>This case has no stored starting transaction.</p></div>
+      </div>
+    </article>
+
+    <!-- connected addresses -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Connected addresses</h2>
+        <span class="panel-hint" id="address-hint">From the seed transaction</span>
+      </header>
+      <div class="panel-body table-scroll">
+        <table class="mini-table">
+          <thead><tr><th>Address</th><th>Role</th><th class="num">Occurrences</th><th class="num">Total value (sat)</th></tr></thead>
+          <tbody id="address-rows"></tbody>
+        </table>
+        <div class="empty-state" id="address-empty" hidden><p>No address detail is published for this record.</p></div>
+      </div>
+    </article>
+
+    <!-- related transactions -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Related transactions</h2>
+        <span class="panel-hint" id="related-hint">Stored structure only</span>
+      </header>
+      <div class="panel-body table-scroll">
+        <table class="mini-table">
+          <thead><tr><th>Transaction</th><th>Relationship</th><th>Direction</th><th>Label</th><th class="num">Time step</th></tr></thead>
+          <tbody id="related-rows"></tbody>
+        </table>
+        <div class="empty-state" id="related-empty" hidden><p>No related transaction is stored for this seed.</p></div>
+      </div>
+    </article>
+
+    <!-- saved graph + trace -->
+    <article class="panel" id="graph-panel">
+      <header class="panel-head">
+        <h2>Saved graph &amp; trace</h2>
+        <div class="graph-toolbar">
+          <select id="g-layout">
+            <option value="breadthfirst">Breadth-first</option>
+            <option value="cose">Force (cose)</option>
+            <option value="circle">Circle</option>
+            <option value="grid">Grid</option>
+          </select>
+          <button type="button" class="icon-btn" id="g-zoom-in" title="Zoom in">+</button>
+          <button type="button" class="icon-btn" id="g-zoom-out" title="Zoom out">−</button>
+          <button type="button" class="icon-btn" id="g-fit" title="Fit">⤢</button>
+        </div>
+      </header>
+      <div class="graph-canvas-wrap">
+        <div id="cy"></div>
+        <div class="graph-status" id="graph-status">
+          <div class="empty-state">
+            <p>No graph saved with this case.</p>
+            <p class="muted">Run a trace and save its id to attach the graph evidence.</p>
+          </div>
+        </div>
+      </div>
+      <div class="panel-body" id="trace-detail"></div>
+      <div class="panel-body table-scroll" id="trace-table-wrap" hidden>
+        <table class="mini-table">
+          <thead><tr><th>Hop</th><th>From</th><th>To</th><th>Relationship</th><th class="num">Value (sat)</th><th class="num">Spends</th></tr></thead>
+          <tbody id="trace-rows"></tbody>
+        </table>
+      </div>
+    </article>
+
+    <!-- model prediction -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Model prediction</h2>
+        <span class="panel-hint" id="prediction-hint">Latest stored prediction</span>
+      </header>
+      <div class="panel-body" id="prediction-body">
+        <div class="empty-state"><p>No prediction has been stored for this transaction.</p></div>
+      </div>
+    </article>
+
+    <!-- risk factors -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Risk factors</h2>
+        <span class="panel-hint">Observable, stored evidence</span>
+      </header>
+      <div class="panel-body">
+        <ul class="note-list" id="factor-list"></ul>
+        <div class="empty-state" id="factor-empty" hidden><p>No explicit risk factor recorded.</p></div>
+      </div>
+    </article>
+
+    <!-- notes -->
+    <article class="panel">
+      <header class="panel-head">
+        <h2>Investigation notes</h2>
+        <span class="panel-hint" id="notes-hint">—</span>
+      </header>
+      <div class="panel-body">
+        <ul class="note-list" id="notes-list"></ul>
+        <div class="empty-state" id="notes-empty" hidden><p>No notes yet.</p></div>
+      </div>
+    </article>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if investigation %}
+<script nonce="{{ csp_nonce }}">window.CHAINTRACE_INVESTIGATION = {{ {'id': investigation.id, 'users': users, 'status': investigation.status, 'risk': investigation.risk_level, 'assignee': investigation.assigned_to, 'score': investigation.risk_score}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/vendor/cytoscape.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/investigation_detail.js') }}"></script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,2 @@
+# Optional dependency for the read-only Playwright browser QA suite.
+playwright==1.66.1

@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+
+{% block title %}Fraud Chain Tracing{% endblock %}
+{% block page_title %}Fraud Chain Tracing{% endblock %}
+
+{% block content %}
+<div class="graph-layout">
+
+  <!-- ---------------------------------------------------------- controls -->
+  <aside class="panel graph-panel">
+    <header class="panel-head">
+      <h2>Trace parameters</h2>
+      <span class="panel-hint">Seed required</span>
+    </header>
+    <div class="panel-body">
+      <form id="trace-form" class="form" autocomplete="off" novalidate>
+        <label class="field">
+          <span class="field-label">Starting point type</span>
+          <select id="t-type">
+            <option value="transaction">Transaction graph (A → B: B spent A)</option>
+            <option value="address">Address graph (projected fund flow)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Starting transaction id / address</span>
+          <input type="text" id="t-seed" spellcheck="false" required
+                 placeholder="TXID or Bitcoin address">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Max hop depth</span>
+            <input type="number" id="t-depth" min="1" max="5" value="3">
+          </label>
+          <label class="field">
+            <span class="field-label">Direction</span>
+            <select id="t-direction">
+              <option value="forward">Forward (outgoing)</option>
+              <option value="backward">Backward (incoming)</option>
+              <option value="both" selected>Both</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Dataset</span>
+          <select id="t-dataset">
+            <option value="">All imported datasets</option>
+            {% for dataset in datasets %}
+              <option value="{{ dataset.id }}">
+                {{ dataset.name }} · {{ dataset.source }}{% if dataset.is_synthetic %} (synthetic){% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Source</span>
+          <input type="text" id="t-source" spellcheck="false" placeholder="e.g. elliptic, mempool">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Min amount (sat)</span>
+            <input type="number" id="t-minvalue" min="0" placeholder="any">
+          </label>
+          <label class="field">
+            <span class="field-label">Risk threshold</span>
+            <select id="t-risk">
+              <option value="">Any (highlight high only)</option>
+              <option value="high">High and above</option>
+              <option value="medium">Medium and above</option>
+              <option value="low">Low and above</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Time step from</span>
+            <input type="number" id="t-tsmin" min="0" placeholder="any">
+          </label>
+          <label class="field">
+            <span class="field-label">Time step to</span>
+            <input type="number" id="t-tsmax" min="0" placeholder="any">
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Max paths</span>
+            <input type="number" id="t-maxpaths" min="1" max="50" value="10">
+          </label>
+          <label class="field">
+            <span class="field-label">Max nodes</span>
+            <input type="number" id="t-maxnodes" min="1" max="2000" value="150">
+          </label>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="t-run">Run trace</button>
+        <p class="search-help muted" id="t-hint">
+          {% if stats.available %}
+            {{ '{:,}'.format(stats.transaction_nodes) }} transactions and
+            {{ '{:,}'.format(stats.address_nodes) }} addresses are stored.
+          {% else %}
+            No dataset imported yet — generate the synthetic fixture (admin API) or import Elliptic data first.
+          {% endif %}
+        </p>
+      </form>
+    </div>
+
+    <header class="panel-head">
+      <h2>Trace history</h2>
+      <button type="button" class="link-btn" id="history-refresh">Refresh</button>
+    </header>
+    <div class="panel-body">
+      <ul class="history-list" id="trace-history">
+        {% for item in history %}
+          <li>
+            <button type="button" class="history-item" data-trace="{{ item.trace_id }}">
+              <span class="history-seed mono">{{ item.seed }}</span>
+              <span class="history-meta">
+                {{ item.direction }} · depth {{ item.max_depth }} ·
+                {{ item.node_count }} nodes · {{ item.edge_count }} edges
+              </span>
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+      <div class="empty-state" id="history-empty" {% if history %}hidden{% endif %}>
+        <p>No traces yet in this session.</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ------------------------------------------------------------- stage -->
+  <section class="panel graph-stage">
+    <header class="panel-head">
+      <h2 id="trace-title">Traced chain</h2>
+      <div class="graph-toolbar">
+        <select id="t-layout" title="Layout">
+          <option value="breadthfirst">Breadth-first</option>
+          <option value="cose">Force (cose)</option>
+          <option value="circle">Circle</option>
+          <option value="concentric">Concentric</option>
+          <option value="grid">Grid</option>
+        </select>
+        <button type="button" class="icon-btn" id="t-zoom-in" title="Zoom in">+</button>
+        <button type="button" class="icon-btn" id="t-zoom-out" title="Zoom out">−</button>
+        <button type="button" class="icon-btn" id="t-fit" title="Fit">⤢</button>
+        <button type="button" class="tool-btn" id="t-suspicious" title="Highlight suspicious nodes">Highlight suspicion</button>
+        <button type="button" class="tool-btn" id="t-png" title="Export PNG">PNG</button>
+        <button type="button" class="tool-btn" id="t-svg" title="Export SVG">SVG</button>
+      </div>
+    </header>
+    <div class="graph-canvas-wrap">
+      <div id="cy"></div>
+      <div class="graph-status" id="trace-status">
+        <div class="empty-state">
+          <p>No trace yet.</p>
+          <p class="muted">Enter a starting transaction id or address on the left, then press <strong>Run trace</strong>.</p>
+        </div>
+      </div>
+      <div class="graph-busy" id="trace-busy" hidden>
+        <span class="spinner" aria-hidden="true"></span><p>Tracing chain…</p>
+      </div>
+    </div>
+    <div class="graph-legend">
+      <span class="legend-item"><i class="dot dot-hop0"></i> seed (hop 0)</span>
+      <span class="legend-item"><i class="dot dot-illicit"></i> illicit</span>
+      <span class="legend-item"><i class="dot dot-licit"></i> licit</span>
+      <span class="legend-item"><i class="dot dot-unknown"></i> unknown</span>
+      <span class="legend-item"><i class="dot dot-high"></i> high risk</span>
+      <span class="legend-item"><i class="line line-solid"></i> observed (UTXO)</span>
+      <span class="legend-item"><i class="line line-dashed"></i> dataset edge (no value)</span>
+    </div>
+  </section>
+
+  <!-- -------------------------------------------------------- summary/paths -->
+  <aside class="panel graph-panel">
+    <header class="panel-head">
+      <h2>Trace summary</h2>
+      <span class="panel-hint" id="summary-hint">Not run</span>
+    </header>
+    <div class="panel-body" id="trace-summary">
+      <div class="empty-state"><p>Run a trace to see the summary.</p></div>
+    </div>
+    <div class="panel-body">
+      <div class="chart-box">
+        <h3>Reachable nodes by hop</h3>
+        <p class="chart-note">Counts come from the returned trace only.</p>
+        <div id="trace-hop-chart" class="chart-host">
+          <div class="empty-state"><p>Run a trace to populate this chart.</p></div>
+        </div>
+      </div>
+    </div>
+
+    <header class="panel-head">
+      <h2>Suspicious chains</h2>
+      <span class="panel-hint" id="paths-hint">stored evidence only</span>
+    </header>
+    <div class="panel-body" id="suspect-paths">
+      <div class="empty-state"><p>No suspicious chain yet.</p></div>
+    </div>
+
+    <header class="panel-head"><h2>Interpretation notes</h2></header>
+    <div class="panel-body">
+      <ul class="note-list" id="trace-notes">
+        <li>Select a node to inspect its hop distance and stored evidence.</li>
+      </ul>
+    </div>
+  </aside>
+</div>
+
+<!-- ------------------------------------------------------------- path table -->
+<section class="panel">
+  <header class="panel-head">
+    <h2>Structured transaction path table</h2>
+    <span class="panel-hint" id="path-table-hint">One row per traced edge</span>
+  </header>
+  <div class="panel-body table-scroll">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Hop</th>
+          <th>From</th>
+          <th>To</th>
+          <th>Relationship</th>
+          <th class="num">Value (sat)</th>
+          <th class="num">Spends</th>
+          <th>Timestamp</th>
+        </tr>
+      </thead>
+      <tbody id="path-rows"></tbody>
+    </table>
+    <div class="empty-state" id="path-table-empty">
+      <p>Run a trace to populate the path table.</p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce }}">window.CHAINTRACE_TRACE = {{ {'datasets': datasets, 'history': history, 'stats': stats}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/vendor/cytoscape.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/chain_trace.js') }}"></script>
+{% endblock %}
